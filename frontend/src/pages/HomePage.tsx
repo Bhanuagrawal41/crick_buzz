@@ -1,67 +1,67 @@
-import { useEffect, useState } from 'react';
-import { CheckCircle2, AlertCircle, Loader2, Server } from 'lucide-react';
-import { api } from '../lib/api';
-
-type HealthState = 'loading' | 'ok' | 'error';
+import { useCallback, useEffect, useState } from 'react';
+import { EmptyState } from '../components/EmptyState';
+import { ErrorState } from '../components/ErrorState';
+import { LoadingState } from '../components/LoadingState';
+import { MatchCard } from '../components/MatchCard';
+import { extractApiError } from '../lib/api';
+import { fetchMatches } from '../services/matchService';
+import type { MatchSummary } from '../types/cricket';
 
 export function HomePage() {
-  const [health, setHealth] = useState<HealthState>('loading');
+  const [matches, setMatches] = useState<MatchSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadMatches = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchMatches();
+      setMatches(data);
+    } catch (err) {
+      setError(extractApiError(err, 'Failed to load matches'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-
-    api
-      .get<{ status: string }>('/api/health')
-      .then((res) => {
-        if (active) {
-          setHealth(res.data?.status === 'ok' ? 'ok' : 'error');
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setHealth('error');
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
+    void loadMatches();
+  }, [loadMatches]);
 
   return (
     <section className="space-y-6">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6 sm:p-8">
-        <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-          Krikbuzz Live
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm text-slate-400 sm:text-base">
-          Application shell initialized. Match feeds, live WebSocket updates, and AI commentary
-          modules will connect here.
-        </p>
-
-        <div className="mt-6 inline-flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 text-sm">
-          <Server className="h-4 w-4 text-slate-400" />
-          <span className="text-slate-300">Backend API:</span>
-          {health === 'loading' && (
-            <span className="inline-flex items-center gap-1.5 text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Checking...
-            </span>
-          )}
-          {health === 'ok' && (
-            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
-              <CheckCircle2 className="h-4 w-4" />
-              Connected (ok)
-            </span>
-          )}
-          {health === 'error' && (
-            <span className="inline-flex items-center gap-1.5 font-medium text-amber-400">
-              <AlertCircle className="h-4 w-4" />
-              Offline
-            </span>
-          )}
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            Live &amp; Recent Matches
+          </h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Select a match to open the real-time ball-by-ball Match Centre.
+          </p>
         </div>
       </div>
+
+      {loading && <LoadingState message="Loading matches..." />}
+
+      {!loading && error && (
+        <ErrorState title="Could not load matches" message={error} onRetry={loadMatches} />
+      )}
+
+      {!loading && !error && matches.length === 0 && (
+        <EmptyState
+          title="No matches available"
+          message="There are currently no active or scheduled matches on the server."
+        />
+      )}
+
+      {!loading && !error && matches.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {matches.map((match) => (
+            <MatchCard key={match.matchId} match={match} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
