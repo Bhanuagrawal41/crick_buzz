@@ -1,21 +1,35 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { AskMatchPanel } from '../components/AskMatchPanel';
 import { BallTimeline } from '../components/BallTimeline';
+import { ChatPanel } from '../components/ChatPanel';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
+import { LeaderboardTable } from '../components/LeaderboardTable';
 import { LoadingState } from '../components/LoadingState';
 import { MatchDetails } from '../components/MatchDetails';
 import { MatchHeader } from '../components/MatchHeader';
+import { PredictionPanel } from '../components/PredictionPanel';
 import { RecentBalls } from '../components/RecentBalls';
 import { Scoreboard } from '../components/Scoreboard';
 import { extractApiError } from '../lib/api';
+import { fetchChatHistory, mergeChatMessages } from '../services/chatService';
 import { fetchMatchBalls, fetchMatchDetail } from '../services/matchService';
-import { getLastSeq, mergeBalls, shouldAcceptScoreboard } from '../services/matchState';
+import {
+  applyBallCommentary,
+  getLastSeq,
+  mergeBalls,
+  shouldAcceptScoreboard,
+} from '../services/matchState';
+import { fetchMatchLeaderboard, fetchMatchPredictions } from '../services/predictionService';
 import { MatchWebSocketClient } from '../services/wsClient';
 import type {
   BallEvent,
+  ChatMessage,
+  LeaderboardEntry,
   MatchSummary,
+  PredictionRecord,
   ScoreboardState,
   WsConnectionStatus,
 } from '../types/cricket';
@@ -27,11 +41,68 @@ export function MatchCentrePage() {
   const [match, setMatch] = useState<MatchSummary | null>(null);
   const [scoreboard, setScoreboard] = useState<ScoreboardState | null>(null);
   const [balls, setBalls] = useState<BallEvent[]>([]);
+  const [predictions, setPredictions] = useState<PredictionRecord[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatLoading, setChatLoading] = useState(true);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [chatHasMore, setChatHasMore] = useState(false);
+  const [chatCursor, setChatCursor] = useState<string | null>(null);
+  const [chatLoadingMore, setChatLoadingMore] = useState(false);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('connecting');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const wsClientRef = useRef<MatchWebSocketClient | null>(null);
+
+  const refreshPredictionsAndLeaderboard = useCallback(async () => {
+    setLeaderboardLoading(true);
+    setLeaderboardError(null);
+    try {
+      const [predsRes, lbRes] = await Promise.all([
+        fetchMatchPredictions(matchId),
+        fetchMatchLeaderboard(matchId),
+      ]);
+      setPredictions(predsRes.predictions);
+      setLeaderboard(lbRes);
+    } catch (err) {
+      setLeaderboardError(extractApiError(err, 'Failed to load leaderboard'));
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, [matchId]);
+
+  const loadInitialChat = useCallback(async () => {
+    setChatLoading(true);
+    setChatError(null);
+    try {
+      const res = await fetchChatHistory(matchId);
+      setChatMessages((prev) => mergeChatMessages(prev, res.messages));
+      setChatHasMore(res.hasMore);
+      setChatCursor(res.nextCursor);
+    } catch (err) {
+      setChatError(extractApiError(err, 'Failed to load chat'));
+    } finally {
+      setChatLoading(false);
+    }
+  }, [matchId]);
+
+  const loadOlderChat = useCallback(async () => {
+    if (!chatCursor || chatLoadingMore) return;
+    setChatLoadingMore(true);
+    try {
+      const res = await fetchChatHistory(matchId, chatCursor);
+      setChatMessages((prev) => mergeChatMessages(res.messages, prev));
+      setChatHasMore(res.hasMore);
+      setChatCursor(res.nextCursor);
+    } catch {
+      // Ignore transient pagination error
+    } finally {
+      setChatLoadingMore(false);
+    }
+  }, [matchId, chatCursor, chatLoadingMore]);
 
   const loadAndConnect = useCallback(async () => {
     setLoading(true);
@@ -54,6 +125,8 @@ export function MatchCentrePage() {
       );
       setBalls((prev) => mergeBalls(prev, initialBalls));
       setLoading(false);
+      void refreshPredictionsAndLeaderboard();
+      void loadInitialChat();
 
       const initialSince = Math.max(
         getLastSeq(initialBalls),
@@ -65,6 +138,7 @@ export function MatchCentrePage() {
         onReplay: (replayedBalls) => {
           if (replayedBalls.length === 0) return;
           setBalls((prev) => mergeBalls(prev, replayedBalls));
+          void refreshPredictionsAndLeaderboard();
           void fetchMatchDetail(matchId)
             .then((fresh) => {
               setScoreboard((prev) =>
@@ -80,6 +154,15 @@ export function MatchCentrePage() {
           setScoreboard((prev) =>
             shouldAcceptScoreboard(prev, nextScoreboard) ? nextScoreboard : prev,
           );
+          if (ball.isLegal && ball.ball === 6) {
+            void refreshPredictionsAndLeaderboard();
+          }
+        },
+        onChat: (chatMsg) => {
+          setChatMessages((prev) => mergeChatMessages(prev, [chatMsg]));
+        },
+        onCommentary: (seq, commentary) => {
+          setBalls((prev) => applyBallCommentary(prev, seq, commentary));
         },
       });
 
@@ -141,15 +224,46 @@ export function MatchCentrePage() {
           <RecentBalls balls={balls} />
 
           <div className="grid gap-5 lg:grid-cols-3">
-            <div className="lg:col-span-2">
+            <div className="space-y-5 lg:col-span-2">
+              <PredictionPanel
+                matchId={matchId}
+                scoreboard={scoreboard}
+                balls={balls}
+                predictions={predictions}
+                onPredictionSubmitted={(created) => {
+                  setPredictions((prev) => [...prev, created]);
+                  void refreshPredictionsAndLeaderboard();
+                }}
+              />
+              <AskMatchPanel matchId={matchId} />
               <BallTimeline balls={balls} />
             </div>
-            <div>
+            <div className="space-y-5">
+              <ChatPanel
+                matchId={matchId}
+                messages={chatMessages}
+                loading={chatLoading}
+                error={chatError}
+                hasMore={chatHasMore}
+                loadingMore={chatLoadingMore}
+                wsStatus={wsStatus}
+                onLoadMore={() => void loadOlderChat()}
+                onRetry={() => void loadInitialChat()}
+                onMessageSent={(msg) =>
+                  setChatMessages((prev) => mergeChatMessages(prev, [msg]))
+                }
+              />
               <MatchDetails
                 match={match}
                 scoreboard={scoreboard}
                 wsStatus={wsStatus}
                 lastSeq={lastSeq}
+              />
+              <LeaderboardTable
+                entries={leaderboard}
+                loading={leaderboardLoading}
+                error={leaderboardError}
+                onRetry={() => void refreshPredictionsAndLeaderboard()}
               />
             </div>
           </div>

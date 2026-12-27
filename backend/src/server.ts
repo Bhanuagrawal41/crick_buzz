@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { env } from './config/env.js';
 import { DEMO_MATCH_ID, simulatorManager } from './engine/simulator.js';
+import { generateAndBroadcastCommentary } from './services/commentaryService.js';
 import { attachWebSocketServer, broadcastEvent } from './ws/server.js';
 
 const app = createApp();
@@ -12,8 +13,9 @@ const wss = attachWebSocketServer(server);
 const HOST = '0.0.0.0';
 
 async function start(): Promise<void> {
-  if (env.MONGODB_URI) {
-    await connectDB(env.MONGODB_URI);
+  const mongoUri = env.MONGODB_URI || env.MONGO_URI;
+  if (mongoUri) {
+    await connectDB(mongoUri);
     await simulatorManager.start(DEMO_MATCH_ID, {
       intervalMs: 3000,
       onBallPersisted: ({ ball, scoreboard }) => {
@@ -22,6 +24,7 @@ async function start(): Promise<void> {
           matchId: DEMO_MATCH_ID,
           payload: { ball, scoreboard },
         });
+        void generateAndBroadcastCommentary(ball, scoreboard);
       },
     });
   } else {

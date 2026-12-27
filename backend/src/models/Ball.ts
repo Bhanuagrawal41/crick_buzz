@@ -14,6 +14,7 @@ export interface IBall extends Document {
   isWicket: boolean;
   isLegal: boolean;
   commentary: string;
+  commentaryAiGenerated?: boolean;
   createdAt: Date;
 }
 
@@ -87,6 +88,10 @@ const ballSchema = new Schema<IBall>(
       type: String,
       default: '',
       trim: true,
+    },
+    commentaryAiGenerated: {
+      type: Boolean,
+      default: false,
     },
   },
   {

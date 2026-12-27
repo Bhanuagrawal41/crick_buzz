@@ -1,6 +1,7 @@
 import { API_BASE_URL } from '../lib/api';
 import type {
   BallEvent,
+  ChatMessage,
   ScoreboardState,
   WsConnectionStatus,
   WsIncomingMessage,
@@ -23,6 +24,8 @@ export interface WsClientCallbacks {
   onStatusChange: (status: WsConnectionStatus) => void;
   onReplay: (balls: BallEvent[]) => void;
   onBall: (payload: { ball: BallEvent; scoreboard: ScoreboardState }) => void;
+  onChat?: (message: ChatMessage) => void;
+  onCommentary?: (seq: number, commentary: string) => void;
 }
 
 export class MatchWebSocketClient {
@@ -82,6 +85,15 @@ export class MatchWebSocketClient {
         } else if (msg.type === 'ball' && msg.matchId === this.matchId && msg.payload?.ball) {
           this.updateLastSeq(msg.payload.ball.seq);
           this.callbacks.onBall(msg.payload);
+        } else if (msg.type === 'chat' && msg.matchId === this.matchId && msg.data) {
+          this.callbacks.onChat?.(msg.data);
+        } else if (
+          msg.type === 'commentary' &&
+          msg.matchId === this.matchId &&
+          typeof msg.seq === 'number' &&
+          msg.data?.commentary
+        ) {
+          this.callbacks.onCommentary?.(msg.seq, msg.data.commentary);
         }
       } catch {
         // Ignore malformed WebSocket frames

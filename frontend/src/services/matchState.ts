@@ -44,3 +44,22 @@ export function shouldAcceptScoreboard(
   const candidateSeq = candidate.lastBall?.seq ?? 0;
   return candidateSeq >= currentSeq;
 }
+
+/**
+ * Updates commentary for a specific ball sequence without duplicating or touching other deliveries.
+ */
+export function applyBallCommentary(
+  balls: BallEvent[],
+  seq: number,
+  commentary: string,
+): BallEvent[] {
+  let updated = false;
+  const next = balls.map((b) => {
+    if (b.seq === seq) {
+      updated = true;
+      return { ...b, commentary };
+    }
+    return b;
+  });
+  return updated ? next : balls;
+}

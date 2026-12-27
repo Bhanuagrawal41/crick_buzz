@@ -1,14 +1,16 @@
 import { Router } from 'express';
+import {
+  createChatMessage,
+  createChatSchema,
+  getChatHistory,
+} from '../controllers/chatController.js';
 import { authenticate } from '../middleware/auth.js';
+import { validate } from '../middleware/validate.js';
 
 const chatRouter = Router();
 
-chatRouter.get('/:matchId', (_req, res) => {
-  res.status(501).json({ error: 'Chat endpoint not implemented yet' });
-});
+chatRouter.get('/:matchId', getChatHistory);
 
-chatRouter.post('/:matchId', authenticate, (_req, res) => {
-  res.status(501).json({ error: 'Chat endpoint not implemented yet' });
-});
+chatRouter.post('/:matchId', authenticate, validate(createChatSchema), createChatMessage);
 
 export { chatRouter };

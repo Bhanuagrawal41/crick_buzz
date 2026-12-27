@@ -1,6 +1,20 @@
 import { Router } from 'express';
+import { askMatch, askMatchSchema } from '../controllers/askController.js';
+import {
+  createChatMessage,
+  createChatSchema,
+  getChatHistory,
+} from '../controllers/chatController.js';
+import {
+  createPrediction,
+  createPredictionSchema,
+  getMatchLeaderboard,
+  getMatchPredictions,
+} from '../controllers/predictionController.js';
 import { computeScoreboard, type BallEventData } from '../engine/scoreboard.js';
+import { authenticate } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { validate } from '../middleware/validate.js';
 import { Ball } from '../models/Ball.js';
 import { Match } from '../models/Match.js';
 
@@ -52,5 +66,32 @@ matchesRouter.get('/:matchId/balls', async (req, res, next) => {
     next(error);
   }
 });
+
+matchesRouter.post(
+  '/:matchId/predictions',
+  authenticate,
+  validate(createPredictionSchema),
+  createPrediction,
+);
+
+matchesRouter.get('/:matchId/predictions', getMatchPredictions);
+
+matchesRouter.get('/:matchId/leaderboard', getMatchLeaderboard);
+
+matchesRouter.get('/:matchId/chat', getChatHistory);
+
+matchesRouter.post(
+  '/:matchId/chat',
+  authenticate,
+  validate(createChatSchema),
+  createChatMessage,
+);
+
+matchesRouter.post(
+  '/:matchId/ask',
+  authenticate,
+  validate(askMatchSchema),
+  askMatch,
+);
 
 export { matchesRouter };

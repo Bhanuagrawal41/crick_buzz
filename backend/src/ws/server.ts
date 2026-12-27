@@ -3,17 +3,22 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { Ball } from '../models/Ball.js';
 
 let wssInstance: WebSocketServer | null = null;
+const clientRooms = new WeakMap<WebSocket, string>();
 
 export function attachWebSocketServer(httpServer: HttpServer): WebSocketServer {
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
   wssInstance = wss;
 
   wss.on('connection', async (socket: WebSocket, req: IncomingMessage) => {
+    const url = new URL(req.url ?? '/ws', 'http://localhost');
+    const matchId = url.searchParams.get('matchId');
+    if (matchId) {
+      clientRooms.set(socket, matchId);
+    }
+
     socket.send(JSON.stringify({ type: 'connected' }));
 
     try {
-      const url = new URL(req.url ?? '/ws', 'http://localhost');
-      const matchId = url.searchParams.get('matchId');
       const rawSince = url.searchParams.get('since');
 
       if (matchId && rawSince !== null) {
@@ -46,12 +51,19 @@ export function attachWebSocketServer(httpServer: HttpServer): WebSocketServer {
   return wss;
 }
 
-export function broadcastEvent(event: { type: string; matchId: string; payload: unknown }): void {
+export function broadcastToMatch(matchId: string, payload: unknown): void {
   if (!wssInstance) return;
-  const message = JSON.stringify(event);
+  const message = JSON.stringify(payload);
   for (const client of wssInstance.clients) {
-    if (client.readyState === WebSocket.OPEN) {
+    if (client.readyState !== WebSocket.OPEN) continue;
+    const room = clientRooms.get(client);
+    // Deliver to clients subscribed to this matchId (or unroomed listeners)
+    if (!room || room === matchId) {
       client.send(message);
     }
   }
+}
+
+export function broadcastEvent(event: { type: string; matchId: string; payload: unknown }): void {
+  broadcastToMatch(event.matchId, event);
 }

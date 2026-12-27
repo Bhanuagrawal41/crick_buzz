@@ -1,6 +1,7 @@
 import { Ball } from '../models/Ball.js';
 import { Match } from '../models/Match.js';
 import { generateRealisticOutcome, type DeliveryOutcome } from './outcomes.js';
+import { scoreCompletedOver } from './predictions.js';
 import { computeScoreboard, type BallEventData, type ScoreboardState } from './scoreboard.js';
 
 export const DEMO_MATCH_ID = 'demo';
@@ -276,6 +277,10 @@ export class MatchSimulator {
       );
 
       this.onBallPersisted?.({ ball: persisted, scoreboard: updatedScoreboard });
+
+      if (persisted.isLegal && persisted.ball === 6) {
+        await scoreCompletedOver(this.matchId, persisted.innings, persisted.over);
+      }
 
       if (updatedScoreboard.status === 'completed') {
         this.stop();

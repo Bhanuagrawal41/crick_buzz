@@ -2,17 +2,27 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AskMatchPanel } from '../src/components/AskMatchPanel';
 import { BallTimeline } from '../src/components/BallTimeline';
+import { ChatPanel } from '../src/components/ChatPanel';
 import { EmptyState } from '../src/components/EmptyState';
 import { ErrorState } from '../src/components/ErrorState';
+import { LeaderboardTable } from '../src/components/LeaderboardTable';
 import { LiveIndicator } from '../src/components/LiveIndicator';
 import { LoadingState } from '../src/components/LoadingState';
+import { PredictionPanel } from '../src/components/PredictionPanel';
 import { RecentBalls } from '../src/components/RecentBalls';
 import { Scoreboard } from '../src/components/Scoreboard';
 import { AuthProvider } from '../src/context/AuthContext';
 import { LoginPage } from '../src/pages/LoginPage';
 import { SignupPage } from '../src/pages/SignupPage';
-import { getLastSeq, mergeBalls, shouldAcceptScoreboard } from '../src/services/matchState';
+import { mergeChatMessages } from '../src/services/chatService';
+import {
+  applyBallCommentary,
+  getLastSeq,
+  mergeBalls,
+  shouldAcceptScoreboard,
+} from '../src/services/matchState';
 import { buildWebSocketUrl, getReconnectDelayMs } from '../src/services/wsClient';
 import type { BallEvent, ScoreboardState } from '../src/types/cricket';
 
@@ -154,5 +164,114 @@ describe('Auth Forms Validation', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/valid email/i);
     });
+  });
+});
+
+describe('Phase 5: PredictionPanel & LeaderboardTable', () => {
+  it('renders PredictionPanel buckets when authenticated and LeaderboardTable with user highlight', () => {
+    localStorage.setItem('krikbuzz_token', 'fake-jwt');
+    localStorage.setItem(
+      'krikbuzz_user',
+      JSON.stringify({
+        id: 'user-2',
+        name: 'Bob',
+        email: 'bob@example.com',
+        role: 'fan',
+        createdAt: new Date().toISOString(),
+      }),
+    );
+
+    render(
+      <AuthProvider>
+        <MemoryRouter>
+          <PredictionPanel
+            matchId="demo"
+            scoreboard={sampleScoreboard(24)}
+            balls={[sampleBall(1)]}
+            predictions={[]}
+            onPredictionSubmitted={vi.fn()}
+          />
+          <LeaderboardTable
+            entries={[
+              {
+                rank: 1,
+                userId: 'user-2',
+                name: 'Bob',
+                totalPoints: 10,
+                correctPredictions: 1,
+                totalPredictions: 1,
+              },
+            ]}
+            loading={false}
+            error={null}
+          />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(screen.getByRole('radio', { name: /0–5 runs/i })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /6–10 runs/i })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /11\+ runs/i })).toBeInTheDocument();
+    expect(screen.getByText('Bob')).toBeInTheDocument();
+    expect(screen.getByText('You')).toBeInTheDocument();
+    expect(screen.getByText('#1')).toBeInTheDocument();
+  });
+});
+
+describe('Phase 6: ChatPanel & Duplicate Prevention', () => {
+  it('deduplicates chat messages by id and renders ChatPanel safely', () => {
+    const msg1 = {
+      id: 'c1',
+      user: { name: 'Aarav' },
+      text: '<script>alert(1)</script> Go Mumbai!',
+      createdAt: '2026-12-26T10:00:00.000Z',
+    };
+    const merged = mergeChatMessages([msg1], [msg1]);
+    expect(merged).toHaveLength(1);
+
+    render(
+      <AuthProvider>
+        <MemoryRouter>
+          <ChatPanel
+            matchId="demo"
+            messages={merged}
+            loading={false}
+            error={null}
+            hasMore={false}
+            loadingMore={false}
+            wsStatus="live"
+            onLoadMore={vi.fn()}
+            onRetry={vi.fn()}
+            onMessageSent={vi.fn()}
+          />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(screen.getByText('Aarav')).toBeInTheDocument();
+    expect(screen.getByText('<script>alert(1)</script> Go Mumbai!')).toBeInTheDocument();
+    expect(screen.getByText(/Sign in to join the live fan chat/i)).toBeInTheDocument();
+  });
+});
+
+describe('Phase 7: AI Commentary & AskMatchPanel', () => {
+  it('updates commentary for matching seq without duplicating balls and renders AskMatchPanel', () => {
+    const balls = [sampleBall(1), sampleBall(2)];
+    const updated = applyBallCommentary(balls, 2, 'Driven crisply through extra cover!');
+
+    expect(updated).toHaveLength(2);
+    expect(updated[0].commentary).toBe('Delivery 1');
+    expect(updated[1].commentary).toBe('Driven crisply through extra cover!');
+
+    render(
+      <AuthProvider>
+        <MemoryRouter>
+          <AskMatchPanel matchId="demo" />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(screen.getByText('Ask the Match')).toBeInTheDocument();
+    expect(screen.getByText(/Sign in to ask questions/i)).toBeInTheDocument();
   });
 });
