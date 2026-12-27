@@ -1,6 +1,8 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
+import { computeScoreboard, type BallEventData } from '../engine/scoreboard.js';
 import { Ball } from '../models/Ball.js';
+import { Match } from '../models/Match.js';
 
 let wssInstance: WebSocketServer | null = null;
 const clientRooms = new WeakMap<WebSocket, string>();
@@ -24,18 +26,27 @@ export function attachWebSocketServer(httpServer: HttpServer): WebSocketServer {
       if (matchId && rawSince !== null) {
         const since = Number(rawSince);
         if (Number.isInteger(since) && since >= 0) {
-          const missedBalls = await Ball.find({ matchId, seq: { $gt: since } })
-            .sort({ seq: 1 })
-            .lean();
+          const [match, allBalls] = await Promise.all([
+            Match.findOne({ matchId }).lean(),
+            Ball.find({ matchId }).sort({ seq: 1 }).lean<BallEventData[]>(),
+          ]);
 
-          if (socket.readyState === WebSocket.OPEN) {
-            socket.send(
-              JSON.stringify({
-                type: 'replay',
-                matchId,
-                payload: { balls: missedBalls },
-              }),
-            );
+          const missedBalls = allBalls.filter((b) => b.seq > since);
+          if (socket.readyState === WebSocket.OPEN && missedBalls.length > 0) {
+            const teams = match?.teams ?? ['Team A', 'Team B'];
+            const scoreboard = computeScoreboard(matchId, teams, allBalls);
+
+            for (const ball of missedBalls) {
+              if (socket.readyState !== WebSocket.OPEN) break;
+              socket.send(
+                JSON.stringify({
+                  type: 'ball',
+                  matchId,
+                  seq: ball.seq,
+                  payload: { ball, scoreboard },
+                }),
+              );
+            }
           }
         }
       }
@@ -64,6 +75,11 @@ export function broadcastToMatch(matchId: string, payload: unknown): void {
   }
 }
 
-export function broadcastEvent(event: { type: string; matchId: string; payload: unknown }): void {
+export function broadcastEvent(event: {
+  type: string;
+  matchId: string;
+  seq?: number;
+  payload: unknown;
+}): void {
   broadcastToMatch(event.matchId, event);
 }

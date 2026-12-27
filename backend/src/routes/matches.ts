@@ -12,11 +12,14 @@ import {
   getMatchPredictions,
 } from '../controllers/predictionController.js';
 import { computeScoreboard, type BallEventData } from '../engine/scoreboard.js';
-import { authenticate } from '../middleware/auth.js';
+import { simulatorManager } from '../engine/simulator.js';
+import { authenticate, requireRole } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { validate } from '../middleware/validate.js';
 import { Ball } from '../models/Ball.js';
 import { Match } from '../models/Match.js';
+import { generateAndBroadcastCommentary } from '../services/commentaryService.js';
+import { broadcastEvent } from '../ws/server.js';
 
 const matchesRouter = Router();
 
@@ -92,6 +95,38 @@ matchesRouter.post(
   authenticate,
   validate(askMatchSchema),
   askMatch,
+);
+
+matchesRouter.post(
+  '/:matchId/simulate',
+  authenticate,
+  requireRole('admin'),
+  async (req, res, next) => {
+    try {
+      const rawMatchId = req.params.matchId;
+      const matchId = Array.isArray(rawMatchId) ? rawMatchId[0] : rawMatchId;
+      const sim = await simulatorManager.start(matchId, {
+        onBallPersisted: ({ ball, scoreboard }) => {
+          broadcastEvent({
+            type: 'ball',
+            matchId,
+            seq: ball.seq,
+            payload: { ball, scoreboard },
+          });
+          void generateAndBroadcastCommentary(ball, scoreboard);
+        },
+      });
+      const result = await sim.stepOnce();
+      res.status(200).json({
+        matchId,
+        running: sim.isRunning(),
+        ball: result?.ball ?? null,
+        scoreboard: result?.scoreboard ?? sim.getScoreboard(),
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
 );
 
 export { matchesRouter };

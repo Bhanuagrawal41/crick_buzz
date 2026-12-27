@@ -49,6 +49,7 @@ export interface SimulatorOptions {
   intervalMs?: number;
   maxOvers?: number;
   maxWickets?: number;
+  loopForever?: boolean;
   outcomeGenerator?: OutcomeGenerator;
   onBallPersisted?: (event: { ball: BallEventData; scoreboard: ScoreboardState }) => void;
 }
@@ -68,6 +69,7 @@ export class MatchSimulator {
   private readonly intervalMs: number;
   private readonly maxOvers: number;
   private readonly maxWickets: number;
+  private readonly loopForever: boolean;
   private readonly outcomeGenerator: OutcomeGenerator;
   private readonly onBallPersisted?: (event: {
     ball: BallEventData;
@@ -91,6 +93,7 @@ export class MatchSimulator {
     this.intervalMs = options.intervalMs ?? 3000;
     this.maxOvers = options.maxOvers ?? 20;
     this.maxWickets = options.maxWickets ?? 10;
+    this.loopForever = options.loopForever ?? matchId === DEMO_MATCH_ID;
     this.outcomeGenerator = options.outcomeGenerator ?? generateRealisticOutcome;
     this.onBallPersisted = options.onBallPersisted;
   }
@@ -188,7 +191,11 @@ export class MatchSimulator {
 
     const state = await this.init();
     if (state.status === 'completed') {
-      return;
+      if (this.loopForever) {
+        await this.resetMatchLoop();
+      } else {
+        return;
+      }
     }
 
     this.timer = setInterval(() => {
@@ -196,6 +203,18 @@ export class MatchSimulator {
         console.error(`[Simulator:${this.matchId}] Error during delivery:`, err);
       });
     }, this.intervalMs);
+  }
+
+  private async resetMatchLoop(): Promise<void> {
+    await Ball.deleteMany({ matchId: this.matchId });
+    this.balls = [];
+    this.strikerIdx = 0;
+    this.nonStrikerIdx = 1;
+    this.nextBatterIdx = 2;
+    await Match.updateOne(
+      { matchId: this.matchId },
+      { $set: { status: 'live', currentInnings: 1 } },
+    );
   }
 
   public stop(): void {
@@ -214,8 +233,12 @@ export class MatchSimulator {
     try {
       const currentState = await this.init();
       if (currentState.status === 'completed') {
-        this.stop();
-        return null;
+        if (this.loopForever) {
+          await this.resetMatchLoop();
+        } else {
+          this.stop();
+          return null;
+        }
       }
 
       // Reset lineup indices at start of innings 2
@@ -283,7 +306,11 @@ export class MatchSimulator {
       }
 
       if (updatedScoreboard.status === 'completed') {
-        this.stop();
+        if (this.loopForever) {
+          await this.resetMatchLoop();
+        } else {
+          this.stop();
+        }
       }
 
       return { ball: persisted, scoreboard: updatedScoreboard };

@@ -22,6 +22,7 @@ async function start(): Promise<void> {
         broadcastEvent({
           type: 'ball',
           matchId: DEMO_MATCH_ID,
+          seq: ball.seq,
           payload: { ball, scoreboard },
         });
         void generateAndBroadcastCommentary(ball, scoreboard);

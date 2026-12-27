@@ -28,6 +28,14 @@ export function createApp(): express.Express {
 
   app.use(express.json());
 
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      service: 'Krikbuzz Live API',
+      status: 'ok',
+      health: '/api/health',
+    });
+  });
+
   app.use('/api', healthRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/matches', matchesRouter);
